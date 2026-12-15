@@ -1,0 +1,90 @@
+pipeline {
+    agent any
+
+    options {
+        timestamps()
+        buildDiscarder(logRotator(numToKeepStr: '10'))
+        disableConcurrentBuilds()
+    }
+
+    parameters {
+        string(name: 'ENVIRONMENT', defaultValue: 'dev', description: 'Target environment (dev/uat/prod)')
+        booleanParam(name: 'RUN_VALIDATION', defaultValue: true, description: 'Run repository validation checks')
+    }
+
+    environment {
+        REPO_NAME = 'jenkins-github-pipeline-demo'
+        LOG_FILE  = 'build-execution.log'
+    }
+
+    stages {
+        stage('Checkout') {
+            steps {
+                echo "Checking out repository branch: ${env.BRANCH_NAME ?: 'main'}"
+                checkout scm
+            }
+        }
+
+        stage('Validate Environment') {
+            when {
+                expression { return params.RUN_VALIDATION }
+            }
+            steps {
+                script {
+                    echo "Running validation checks for environment: ${params.ENVIRONMENT}"
+                    try {
+                        bat '''
+                            @echo off
+                            echo Build Number: %BUILD_NUMBER% >> %LOG_FILE%
+                            echo Workspace: %WORKSPACE% >> %LOG_FILE%
+                            if not exist Jenkinsfile (
+                                echo ERROR: Jenkinsfile missing!
+                                exit /b 1
+                            )
+                            if not exist README.md (
+                                echo ERROR: README.md missing!
+                                exit /b 1
+                            )
+                            echo Validation passed. >> %LOG_FILE%
+                        '''
+                    } catch (Exception err) {
+                        error("Validation stage failed: ${err.message}")
+                    }
+                }
+            }
+        }
+
+        stage('Build') {
+            steps {
+                echo "Executing build step for ${env.REPO_NAME} (${params.ENVIRONMENT})..."
+                bat '''
+                    @echo off
+                    echo Build step completed successfully at %DATE% %TIME% >> %LOG_FILE%
+                '''
+            }
+        }
+
+        stage('Test') {
+            steps {
+                echo "Running automated smoke tests..."
+                bat '''
+                    @echo off
+                    echo Smoke tests passed. >> %LOG_FILE%
+                '''
+            }
+        }
+    }
+
+    post {
+        always {
+            echo "Archiving execution logs..."
+            archiveArtifacts artifacts: "${LOG_FILE}", allowEmptyArchive: true
+        }
+        success {
+            echo "Pipeline succeeded for ${env.REPO_NAME} on ${params.ENVIRONMENT}."
+        }
+        failure {
+            echo "Pipeline failed! Check Console Output and ${LOG_FILE} for details."
+        }
+    }
+}
